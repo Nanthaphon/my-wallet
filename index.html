@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Premium Wallet - บันทึกรายรับรายจ่าย</title>
+  
+  <!-- ระบบตกแต่งหน้าตา (Tailwind) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- ระบบไอคอน (FontAwesome) -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- ระบบ React -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  
+  <!-- ระบบฐานข้อมูล Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&family=Inter:wght@400;600;800&display=swap');
+    
+    :root {
+      --primary: #4f46e5;
+      --primary-hover: #4338ca;
+    }
+
+    body { 
+      font-family: 'Sarabun', 'Inter', sans-serif; 
+      -webkit-tap-highlight-color: transparent;
+      background-color: #f8fafc;
+    }
+
+    .glass-card {
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+    }
+
+    .animate-fadeIn { 
+      animation: fadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards; 
+    }
+
+    @keyframes fadeIn { 
+      from { opacity: 0; transform: translateY(15px); } 
+      to { opacity: 1; transform: translateY(0); } 
+    }
+
+    .loader { 
+      border-top-color: var(--primary); 
+      animation: spin 1s linear infinite; 
+    }
+
+    @keyframes spin { 
+      to { transform: rotate(360deg); } 
+    }
+
+    .input-premium {
+      transition: all 0.2s ease;
+      border: 1px solid #e2e8f0;
+    }
+
+    .input-premium:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.1);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
+      transition: all 0.2s ease;
+    }
+
+    .btn-primary:active {
+      transform: scale(0.98);
+    }
+
+    /* ซ่อน scrollbar สำหรับแอปบนมือถือ */
+    ::-webkit-scrollbar {
+      display: none;
+    }
+    
+    .select-custom {
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 0.75rem center;
+      background-size: 1rem;
+    }
+  </style>
+</head>
+<body class="text-slate-900 overflow-x-hidden">
+  
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCDM3uKsDNylhM9Nlr2kIiMHbiSpWfyctc",
+      authDomain: "my-wallet-app-845ff.firebaseapp.com",
+      projectId: "my-wallet-app-845ff",
+      storageBucket: "my-wallet-app-845ff.firebasestorage.app",
+      messagingSenderId: "189284218125",
+      appId: "1:189284218125:web:9e71ba730bedcf8c11ac44"
+    };
+
+    if (!firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+    }
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+    const MY_APP_ID = 'my-personal-wallet';
+
+    const MONTHS = [
+      "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+      "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"
+    ];
+
+    function App() {
+      const [user, setUser] = useState(null);
+      const [isInitializing, setIsInitializing] = useState(true);
+      const [transactions, setTransactions] = useState([]);
+      const [loadingData, setLoadingData] = useState(false);
+      
+      const [authMode, setAuthMode] = useState('login');
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [authError, setAuthError] = useState('');
+      const [isAuthLoading, setIsAuthLoading] = useState(false);
+
+      const [filterMonth, setFilterMonth] = useState(new Date().getMonth());
+      const [filterYear, setFilterYear] = useState(new Date().getFullYear());
+
+      const [description, setDescription] = useState('');
+      const [amount, setAmount] = useState('');
+      const [type, setType] = useState('expense');
+      const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+      const [editingId, setEditingId] = useState(null);
+      const [editData, setEditData] = useState({ description: '', amount: '', type: 'expense', date: '' });
+
+      useEffect(() => {
+        const unsubscribe = auth.onAuthStateChanged((currentUser) => {
+          setUser(currentUser);
+          setIsInitializing(false);
+        });
+        return () => unsubscribe();
+      }, []);
+
+      useEffect(() => {
+        if (!user) return;
+        setLoadingData(true);
+
+        const ref = db.collection('artifacts').doc(MY_APP_ID)
+                      .collection('users').doc(user.uid)
+                      .collection('transactions');
+                      
+        const unsubscribe = ref.onSnapshot((snapshot) => {
+          const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+          setTransactions(data.sort((a, b) => new Date(b.date) - new Date(a.date)));
+          setLoadingData(false);
+        }, (err) => {
+          setLoadingData(false);
+        });
+        return () => unsubscribe();
+      }, [user]);
+
+      const handleAuth = async (e) => {
+        e.preventDefault();
+        setAuthError('');
+        setIsAuthLoading(true);
+
+        try {
+          if (authMode === 'register') {
+            await auth.createUserWithEmailAndPassword(email, password);
+          } else {
+            await auth.signInWithEmailAndPassword(email, password);
+          }
+        } catch (err) {
+          let message = 'เกิดข้อผิดพลาด';
+          if (err.code === 'auth/email-already-in-use') message = 'อีเมลนี้ถูกใช้งานแล้ว';
+          if (err.code === 'auth/weak-password') message = 'รหัสผ่านต้องมี 6 ตัวขึ้นไป';
+          if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') message = 'อีเมลหรือรหัสผ่านผิด';
+          setAuthError(message);
+        } finally {
+          setIsAuthLoading(false);
+        }
+      };
+
+      const handleLogout = () => auth.signOut();
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!description || !amount || !user) return;
+        const entry = {
+          description,
+          amount: parseFloat(amount),
+          type,
+          date,
+          createdAt: new Date().toISOString()
+        };
+        try {
+          await db.collection('artifacts').doc(MY_APP_ID).collection('users').doc(user.uid).collection('transactions').add(entry);
+          setDescription(''); 
+          setAmount('');
+        } catch (err) { alert("ล้มเหลว"); }
+      };
+
+      const handleDelete = async (id) => {
+        if (confirm("ยืนยันการลบ?")) {
+          await db.collection('artifacts').doc(MY_APP_ID).collection('users').doc(user.uid).collection('transactions').doc(id).delete();
+        }
+      };
+
+      const handleUpdate = async () => {
+        if (!editingId || !user) return;
+        await db.collection('artifacts').doc(MY_APP_ID).collection('users').doc(user.uid).collection('transactions').doc(editingId).update({
+          ...editData, amount: parseFloat(editData.amount)
+        });
+        setEditingId(null);
+      };
+
+      const filteredTransactions = useMemo(() => {
+        return transactions.filter(t => {
+          const tDate = new Date(t.date);
+          return tDate.getMonth() === filterMonth && tDate.getFullYear() === filterYear;
+        });
+      }, [transactions, filterMonth, filterYear]);
+
+      const totals = useMemo(() => {
+        return filteredTransactions.reduce((acc, t) => {
+          if (t.type === 'income') acc.income += t.amount;
+          else acc.expense += t.amount;
+          return acc;
+        }, { income: 0, expense: 0 });
+      }, [filteredTransactions]);
+
+      const yearOptions = useMemo(() => {
+        const currentYear = new Date().getFullYear();
+        return [currentYear - 2, currentYear - 1, currentYear, currentYear + 1];
+      }, []);
+
+      if (isInitializing) {
+        return (
+          <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6">
+            <div className="loader w-10 h-10 border-4 border-slate-200 rounded-full mb-6"></div>
+            <p className="text-slate-400 font-bold uppercase tracking-widest text-[10px]">กำลังโหลดข้อมูล...</p>
+          </div>
+        );
+      }
+
+      if (!user) {
+        return (
+          <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-slate-50 relative overflow-hidden">
+            <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] bg-indigo-100 rounded-full blur-[80px] opacity-40"></div>
+            <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-blue-100 rounded-full blur-[80px] opacity-40"></div>
+
+            <div className="w-full max-w-[400px] glass-card p-8 sm:p-10 rounded-[2.5rem] shadow-2xl relative z-10 animate-fadeIn">
+              <div className="w-16 h-16 bg-indigo-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-6 text-3xl shadow-xl rotate-3">
+                <i className="fa-solid fa-wallet"></i>
+              </div>
+              
+              <h1 className="text-2xl font-black text-slate-900 mb-1 tracking-tight">
+                {authMode === 'login' ? 'เข้าสู่ระบบ' : 'สร้างบัญชี'}
+              </h1>
+              <p className="text-slate-500 mb-8 font-medium text-xs">Premium Wallet เพื่อการจัดการเงินที่ดีกว่า</p>
+
+              <form onSubmit={handleAuth} className="space-y-4">
+                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="อีเมล" className="w-full px-5 py-3.5 rounded-2xl bg-white/50 input-premium text-sm outline-none font-semibold" required />
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="รหัสผ่าน" className="w-full px-5 py-3.5 rounded-2xl bg-white/50 input-premium text-sm outline-none font-semibold" required />
+                {authError && <div className="p-3 bg-rose-50 text-rose-600 text-[10px] rounded-xl border border-rose-100 font-bold">{authError}</div>}
+                <button type="submit" disabled={isAuthLoading} className="w-full btn-primary text-white font-bold py-4 rounded-2xl shadow-lg mt-4 disabled:opacity-70 flex items-center justify-center text-sm">
+                  {isAuthLoading ? <div className="loader w-4 h-4 border-2 border-white/30 rounded-full"></div> : (authMode === 'login' ? 'เข้าสู่ระบบ' : 'เริ่มใช้งาน')}
+                </button>
+              </form>
+
+              <div className="mt-6 pt-5 border-t border-slate-100 text-center">
+                <button onClick={() => { setAuthMode(authMode === 'login' ? 'register' : 'login'); setAuthError(''); }} className="text-[11px] text-slate-400 font-bold">
+                  {authMode === 'login' ? 'ยังไม่มีบัญชี? ' : 'มีบัญชีอยู่แล้ว? '}
+                  <span className="text-indigo-600 underline ml-1">{authMode === 'login' ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      const balance = totals.income - totals.expense;
+
+      return (
+        <div className="p-4 sm:p-6 md:p-10 animate-fadeIn max-w-5xl mx-auto pb-24">
+          <header className="mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="flex items-center gap-3">
+              <div className="bg-indigo-600 text-white w-10 h-10 rounded-xl flex items-center justify-center shadow-lg">
+                <i className="fa-solid fa-wallet text-lg"></i>
+              </div>
+              <div>
+                <h1 className="text-xl font-black text-slate-900 tracking-tight">Premium Wallet</h1>
+                <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest leading-none mt-1">Personal Finance</p>
+              </div>
+            </div>
+            
+            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-full shadow-sm border border-slate-100 w-full sm:w-auto justify-between sm:justify-start">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center font-bold text-[10px]">
+                  {user.email.charAt(0).toUpperCase()}
+                </div>
+                <span className="text-[10px] font-bold text-slate-600 truncate max-w-[100px]">{user.email}</span>
+              </div>
+              <button onClick={handleLogout} className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2.5 py-1 rounded-full">ออก</button>
+            </div>
+          </header>
+
+          <div className="mb-6 flex flex-wrap items-center gap-3 bg-white/50 p-2 rounded-3xl border border-white/50 backdrop-blur-sm shadow-sm">
+            <select value={filterMonth} onChange={(e) => setFilterMonth(parseInt(e.target.value))} className="flex-1 min-w-[140px] pl-4 pr-10 py-2.5 rounded-2xl bg-white border-none shadow-sm text-sm font-bold text-slate-700 outline-none select-custom">
+              {MONTHS.map((m, idx) => <option key={m} value={idx}>{m}</option>)}
+            </select>
+            <select value={filterYear} onChange={(e) => setFilterYear(parseInt(e.target.value))} className="flex-1 min-w-[100px] pl-4 pr-10 py-2.5 rounded-2xl bg-white border-none shadow-sm text-sm font-bold text-slate-700 outline-none select-custom">
+              {yearOptions.map(y => <option key={y} value={y}>{y + 543}</option>)}
+            </select>
+            <div className="px-4 py-2.5 bg-indigo-50 text-indigo-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hidden sm:block">สรุปรายเดือน</div>
+          </div>
+
+          {/* สรุปยอดเงิน (ปรับปรุงเรื่องระยะห่างสัญลักษณ์เงิน) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-6 mb-8">
+            <div className="bg-slate-900 text-white p-6 sm:p-8 rounded-[2rem] shadow-2xl relative overflow-hidden group">
+              <div className="absolute -right-4 -bottom-4 opacity-5 rotate-12 transition-transform group-hover:scale-110 duration-700">
+                <i className="fa-solid fa-vault text-7xl"></i>
+              </div>
+              <div className="text-slate-400 text-[9px] font-black uppercase tracking-widest mb-2 relative z-10">คงเหลือในเดือนนี้</div>
+              <div className="text-3xl sm:text-4xl font-black tabular-nums tracking-tighter relative z-10 flex items-center">
+                <span className="text-indigo-400 text-xl font-bold mr-3">{balance < 0 ? '-' : ''}฿</span>
+                <span>{Math.abs(balance).toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-[1.8rem] shadow-sm border border-slate-100 flex sm:block items-center gap-4 sm:gap-0 hover:shadow-md transition-shadow">
+              <div className="bg-emerald-50 text-emerald-600 w-10 h-10 rounded-xl flex items-center justify-center text-sm mb-0 sm:mb-3 flex-shrink-0">
+                <i className="fa-solid fa-arrow-trend-up"></i>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[9px] font-black uppercase tracking-wider mb-0.5 sm:mb-1">รายรับ</div>
+                <div className="text-xl font-black text-slate-800 tabular-nums flex items-center">
+                   <span className="text-xs text-emerald-500 mr-2 font-bold">฿</span>
+                   {totals.income.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-[1.8rem] shadow-sm border border-slate-100 flex sm:block items-center gap-4 sm:gap-0 hover:shadow-md transition-shadow">
+              <div className="bg-rose-50 text-rose-600 w-10 h-10 rounded-xl flex items-center justify-center text-sm mb-0 sm:mb-3 flex-shrink-0">
+                <i className="fa-solid fa-arrow-trend-down"></i>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[9px] font-black uppercase tracking-wider mb-0.5 sm:mb-1">รายจ่าย</div>
+                <div className="text-xl font-black text-slate-800 tabular-nums flex items-center">
+                   <span className="text-xs text-rose-500 mr-2 font-bold">฿</span>
+                   {totals.expense.toLocaleString()}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-5 order-1">
+              <div className="bg-white p-6 sm:p-8 rounded-[2rem] shadow-xl border border-slate-50">
+                <h2 className="text-lg font-black text-slate-900 mb-6 flex items-center gap-2 tracking-tight">
+                  <span className="w-1.5 h-6 bg-indigo-600 rounded-full"></span>บันทึกรายการ
+                </h2>
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="ชื่อรายการ" className="w-full px-5 py-3.5 rounded-2xl bg-slate-50 border-none outline-none ring-2 ring-transparent focus:ring-indigo-600 transition-all font-semibold text-sm" required />
+                  <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="w-full px-5 py-3.5 rounded-2xl bg-slate-50 border-none outline-none ring-2 ring-transparent focus:ring-indigo-600 transition-all text-xl font-black" required />
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setType('income')} className={`flex-1 py-3 rounded-2xl font-bold transition-all text-xs ${type === 'income' ? 'bg-emerald-500 text-white shadow-lg' : 'bg-slate-50 text-slate-400'}`}>+ รายรับ</button>
+                    <button type="button" onClick={() => setType('expense')} className={`flex-1 py-3 rounded-2xl font-bold transition-all text-xs ${type === 'expense' ? 'bg-rose-500 text-white shadow-lg' : 'bg-slate-50 text-slate-400'}`}>- รายจ่าย</button>
+                  </div>
+                  <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="w-full px-5 py-3 rounded-2xl bg-slate-50 border-none outline-none font-bold text-slate-600 text-sm" />
+                  <button type="submit" className="w-full btn-primary text-white font-black py-4 rounded-2xl shadow-lg mt-2 text-base">บันทึกข้อมูล</button>
+                </form>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 order-2">
+              <div className="flex items-center justify-between mb-4 px-2">
+                <h2 className="text-lg font-black text-slate-900 tracking-tight">ประวัติในเดือน {MONTHS[filterMonth]}</h2>
+                <div className="text-[9px] font-bold text-slate-400 bg-white px-3 py-1 rounded-full border border-slate-100">{filteredTransactions.length} รายการ</div>
+              </div>
+
+              <div className="space-y-2.5">
+                {loadingData ? (
+                  <div className="text-center py-10"><div className="loader w-6 h-6 border-2 border-slate-100 rounded-full mx-auto"></div></div>
+                ) : filteredTransactions.length === 0 ? (
+                  <div className="bg-white/40 border-2 border-dashed border-slate-200 p-12 text-center rounded-[2rem] flex flex-col items-center">
+                    <i className="fa-solid fa-calendar-xmark text-slate-200 text-3xl mb-3"></i>
+                    <p className="text-slate-300 font-bold text-xs uppercase tracking-widest leading-relaxed">ไม่มีรายการในเดือนนี้</p>
+                  </div>
+                ) : (
+                  filteredTransactions.map(t => (
+                    <div key={t.id} className="bg-white p-4 rounded-2xl shadow-sm hover:shadow-md border border-slate-50 flex items-center justify-between group transition-all duration-200 animate-fadeIn">
+                      <div className="flex items-center gap-3 sm:gap-4 min-w-0">
+                        <div className={`w-10 h-10 sm:w-12 sm:h-12 flex flex-shrink-0 items-center justify-center rounded-xl text-sm sm:text-lg ${t.type === 'income' ? 'bg-emerald-50 text-emerald-500' : 'bg-rose-50 text-rose-500'}`}>
+                          <i className={`fa-solid ${t.type === 'income' ? 'fa-arrow-up' : 'fa-arrow-down'}`}></i>
+                        </div>
+                        <div className="min-w-0">
+                          {editingId === t.id ? (
+                            <div className="flex gap-1">
+                              <input type="text" value={editData.description} onChange={(e) => setEditData({...editData, description: e.target.value})} className="px-2 py-0.5 bg-slate-50 rounded border-none ring-1 ring-indigo-500 text-xs outline-none w-24 sm:w-auto" />
+                              <button onClick={handleUpdate} className="text-emerald-500"><i className="fa-solid fa-check"></i></button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="font-bold text-slate-800 text-sm sm:text-base leading-tight truncate">{t.description}</div>
+                              <div className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter mt-0.5">
+                                {new Date(t.date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end flex-shrink-0 ml-2">
+                        <div className={`font-black text-sm sm:text-lg tabular-nums ${t.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          {t.type === 'income' ? '+' : '-'}฿{t.amount.toLocaleString()}
+                        </div>
+                        <div className="flex opacity-0 group-hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 gap-3 transition-opacity">
+                          <button onClick={() => { setEditingId(t.id); setEditData(t); }} className="text-slate-300 hover:text-indigo-500 text-xs"><i className="fa-solid fa-pen"></i></button>
+                          <button onClick={() => handleDelete(t.id)} className="text-slate-300 hover:text-rose-500 text-xs"><i className="fa-solid fa-trash"></i></button>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
